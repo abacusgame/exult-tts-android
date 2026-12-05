@@ -154,7 +154,11 @@ jobs:
 
             sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
             sed -i 's/void tts_stop() {/void tts_stop() {\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
-            sed -i 's/posix_spawn(/#ifdef __ANDROID__\n    android_tts_speak(line);\n    return;\n#endif\n    posix_spawn(/' exult/tts.cc
+            sed -i 's/posix_spawn(\([^,]*\), \([^,]*\), \([^,]*\), \([^,]*\), \([^,]*\),/#ifdef __ANDROID__\n    if (\5 \&\& \5[0] \&\& \5[1]) android_tts_speak(\5[1]);\n    return;\n#endif\n    posix_spawn(\1, \2, \3, \4, \5,/' exult/tts.cc
+
+            # Quick NDK syntax check before full Gradle build
+            /usr/local/lib/android/sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++ \
+              -std=c++17 -Iexult -c exult/tts.cc -o /tmp/tts_test.o
           fi
 
       - name: Configure and Build Android APK
@@ -174,11 +178,11 @@ jobs:
             --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
-          if ! make -C android -j$(nproc); then
-            echo "=== EXULT BUILD LOG ==="
-            find android -path "*exult-stamp*" -name "*.log" -exec tail -n 80 {} +
+          make -C android -j$(nproc) 2>&1 | tee /tmp/android_build.log || {
+            echo "=== COMPILER ERRORS ==="
+            grep -C 5 "error:" /tmp/android_build.log | tail -n 80
             exit 1
-          fi
+          }
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
