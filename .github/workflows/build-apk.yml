@@ -22,7 +22,7 @@ jobs:
 
       - name: Clone Exult & Exult-TTS
         run: |
-          git clone https://github.com
+          git clone https://github.com/exult/exult.git
           cd exult
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git clone https://github.com ../exult-tts
@@ -128,15 +128,17 @@ jobs:
                           f.write(jni_block + "\n" + code)
           EOF
 
-      - name: Build Android Dependencies & APK
-        working-directory: exult/android
+      - name: Configure and Build Android APK
+        working-directory: exult
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          ./autogen.sh
+          ./configure --enable-android-apk=debug
+          make -C files -j$(nproc)
+          make -C data -j$(nproc)
+          make -C android -j$(nproc)
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: exult-tts-debug-apk
           path: exult/android/app/build/outputs/apk/debug/*.apk
-
