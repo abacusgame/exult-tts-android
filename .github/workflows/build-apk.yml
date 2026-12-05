@@ -3,7 +3,8 @@ name: Build Exult TTS Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 jobs:
   build-android:
@@ -12,33 +13,28 @@ jobs:
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
+          java-version: "17"
+          distribution: "temurin"
 
       - name: Install Linux Build Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf automake libtool pkg-config ninja-build
 
-       - name: Clone Exult & Exult-TTS
+      - name: Clone Exult and Exult-TTS
         run: |
-          git clone "https://github.com/exult/exult.git"
-          git clone "https://github.com/zirize/exult-tts"
+          GH_HOST="github.com"
+          git clone "https://${GH_HOST}/exult/exult.git"
+          git clone "https://${GH_HOST}/zirize/exult-tts.git"
           cd exult
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git apply ../exult-tts/exult_tts.patch
 
-
-      - name: Inject Android TextToSpeech Bridge & Patch C++
+      - name: Inject Android TextToSpeech Bridge
         run: |
-          python3 - << 'EOF'
-          import os, re
-
-          # 1. Create TtsBridge.java
-          java_dir = "exult/android/app/src/main/java/info/exult"
-          os.makedirs(java_dir, exist_ok=True)
-          with open(f"{java_dir}/TtsBridge.java", "w") as f:
-              f.write('''package info.exult;
+          mkdir -p exult/android/app/src/main/java/info/exult
+          cat << 'EOF' > exult/android/app/src/main/java/info/exult/TtsBridge.java
+          package info.exult;
 
           import android.content.Context;
           import android.speech.tts.TextToSpeech;
@@ -75,32 +71,23 @@ jobs:
                   }
               }
           }
-          ''')
+          EOF
 
-          # 2. Hook TtsBridge into ExultActivity.java
-          act_path = f"{java_dir}/ExultActivity.java"
-          if os.path.exists(act_path):
-              with open(act_path, "r") as f:
-                  act = f.read()
-              act = act.replace("super.onCreate(savedInstanceState);",
-                                "super.onCreate(savedInstanceState);\n        TtsBridge.init(this);")
-              act = act.replace("super.onDestroy();",
-                                "TtsBridge.shutdown();\n        super.onDestroy();")
-              with open(act_path, "w") as f:
-                  f.write(act)
+      - name: Hook TtsBridge into ExultActivity and C++
+        run: |
+          ACT="exult/android/app/src/main/java/info/exult/ExultActivity.java"
+          if [ -f "$ACT" ]; then
+            sed -i 's/super.onCreate(savedInstanceState);/super.onCreate(savedInstanceState); TtsBridge.init(this);/' "$ACT"
+            sed -i 's/super.onDestroy();/TtsBridge.shutdown(); super.onDestroy();/' "$ACT"
+          fi
 
-          # 3. Adapt C++ TTS implementation for Android JNI
-          for root, _, files in os.walk("exult"):
-              for file in files:
-                  if "tts" in file.lower() and file.endswith((".cc", ".cpp")):
-                      p = os.path.join(root, file)
-                      with open(p, "r") as f:
-                          code = f.read()
-
-                      jni_block = '''
+          TTS_CC=$(find exult -iname "*tts*.cc" -o -iname "*tts*.cpp" | head -n 1)
+          if [ -n "$TTS_CC" ]; then
+            cat << 'EOF' > /tmp/jni_tts.h
           #ifdef __ANDROID__
           #include <jni.h>
           #include <SDL.h>
+          #include <string>
           static void android_speak(const std::string& t) {
               JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
               if (!env) return;
@@ -124,10 +111,10 @@ jobs:
               env->DeleteLocalRef(c);
           }
           #endif
-          '''
-                      with open(p, "w") as f:
-                          f.write(jni_block + "\n" + code)
           EOF
+            cat /tmp/jni_tts.h "$TTS_CC" > /tmp/tts_merged.cc
+            mv /tmp/tts_merged.cc "$TTS_CC"
+          fi
 
       - name: Configure and Build Android APK
         working-directory: exult
@@ -143,4 +130,3 @@ jobs:
         with:
           name: exult-tts-debug-apk
           path: exult/android/app/build/outputs/apk/debug/*.apk
-          
