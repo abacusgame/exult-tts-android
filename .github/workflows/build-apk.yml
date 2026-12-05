@@ -120,9 +120,13 @@ jobs:
             fi
           fi
 
-          if [ -f "exult/tts.cc" ]; then
-            cat << 'EOF' > /tmp/jni_tts_head.cc
-          #ifdef __ANDROID__
+          python3 - << 'PYEOF'
+          import re
+
+          with open("exult/tts.cc", "r") as f:
+              src = f.read()
+
+          jni_header = '''#ifdef __ANDROID__
           #include <jni.h>
           #include <string>
           extern "C" {
@@ -161,14 +165,39 @@ jobs:
               }
           }
           #endif
-          EOF
-            cat /tmp/jni_tts_head.cc exult/tts.cc > /tmp/tts_new.cc
-            mv /tmp/tts_new.cc exult/tts.cc
+          '''
 
-            sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
-            sed -i 's/tts_stop([^)]*)[[:space:]]*{/&\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
-            sed -i 's/if (posix_spawn(/#ifdef __ANDROID__\n    if (argv[0] \&\& argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    if (posix_spawn(/' exult/tts.cc
-          fi
+          # Make access(..., X_OK) succeed on Android inside tts_init so voice stays ON
+          src = re.sub(
+              r'access\s*\([^)]*X_OK\s*\)\s*==\s*0',
+              r'(#ifdef __ANDROID__\n1\n#else\n\g<0>\n#endif\n)',
+              src
+          )
+          # Fallback: if access() wasn't matched as == 0, replace access(..., X_OK) directly
+          if '1\n#else' not in src:
+              src = re.sub(
+                  r'access\s*\(([^;{}]*X_OK)\)',
+                  r'0 /* android_tts */',
+                  src
+              )
+
+          # Hook tts_stop()
+          src = re.sub(
+              r'(void\s+tts_stop\s*\([^)]*\)\s*\{)',
+              r'\1\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif',
+              src
+          )
+
+          # Hook posix_spawn()
+          src = re.sub(
+              r'(if\s*\(\s*posix_spawn\s*\()',
+              r'#ifdef __ANDROID__\n    if (argv[0] && argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    \1',
+              src
+          )
+
+          with open("exult/tts.cc", "w") as f:
+              f.write(jni_header + "\n" + src)
+          PYEOF
 
       - name: Configure and Build Android APK
         run: |
