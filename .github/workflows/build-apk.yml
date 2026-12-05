@@ -21,6 +21,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y autoconf automake autoconf-archive libtool pkg-config pkgconf ninja-build
 
+      - name: Configure Android SDK Tools
+        run: |
+          SDK_BIN=$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1 | xargs dirname)
+          echo "$SDK_BIN" >> $GITHUB_PATH
+          echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+          yes | "$SDK_BIN/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+
       - name: Clone Exult and Exult-TTS
         run: |
           GH_HOST="github.com"
@@ -126,13 +133,9 @@ jobs:
             --disable-tools \
             --disable-compiler \
             --disable-mods \
-            --disable-opengl \
             --disable-fluidsynth \
             --disable-alsa \
-            --disable-timidity \
             --disable-mt32emu \
-            --disable-oggtest \
-            --disable-vorbistest \
             --enable-data \
             --enable-android-apk=debug
           make -C files -j$(nproc)
