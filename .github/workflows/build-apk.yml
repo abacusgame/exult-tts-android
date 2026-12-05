@@ -119,7 +119,7 @@ jobs:
       - name: Configure and Build Android APK
         working-directory: exult
         run: |
-          ./autogen.sh
+          autoreconf -v -i
           ./configure --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
