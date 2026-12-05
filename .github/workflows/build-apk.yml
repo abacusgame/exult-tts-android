@@ -37,7 +37,7 @@ jobs:
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git apply ../exult-tts/exult_tts.patch
 
-      - name: Inject Android TextToSpeech Bridge
+      - name: Inject Android TextToSpeech Bridge and Wire CMake
         run: |
           mkdir -p exult/android/app/src/main/java/info/exult
           cat << 'EOF' > exult/android/app/src/main/java/info/exult/TtsBridge.java
@@ -80,22 +80,24 @@ jobs:
           }
           EOF
 
-      - name: Hook TtsBridge into ExultActivity and C++
-        run: |
           ACT="exult/android/app/src/main/java/info/exult/ExultActivity.java"
           if [ -f "$ACT" ]; then
             sed -i 's/super.onCreate(savedInstanceState);/super.onCreate(savedInstanceState); TtsBridge.init(this);/' "$ACT"
             sed -i 's/super.onDestroy();/TtsBridge.shutdown(); super.onDestroy();/' "$ACT"
           fi
 
-          TTS_CC=$(find exult -iname "*tts*.cc" -o -iname "*tts*.cpp" | head -n 1)
-          if [ -n "$TTS_CC" ]; then
-            cat << 'EOF' > /tmp/jni_tts.h
+          # Add tts.cc to Android CMakeLists.txt
+          CMAKE_FILE="exult/android/app/src/main/cpp/CMakeLists.txt"
+          sed -i 's|\${EXULT_SOURCE_DIR}/exult.cc|\${EXULT_SOURCE_DIR}/exult.cc\n    \${EXULT_SOURCE_DIR}/tts.cc|' "$CMAKE_FILE"
+
+          # Wire Android JNI into tts.cc
+          if [ -f "exult/tts.cc" ]; then
+            cat << 'EOF' > /tmp/jni_tts_head.cc
           #ifdef __ANDROID__
           #include <jni.h>
           #include <SDL.h>
           #include <string>
-          static void android_speak(const std::string& t) {
+          static void android_tts_speak(const std::string& t) {
               JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
               if (!env) return;
               jclass c = env->FindClass("info/exult/TtsBridge");
@@ -108,7 +110,7 @@ jobs:
               }
               env->DeleteLocalRef(c);
           }
-          static void android_stop() {
+          static void android_tts_stop() {
               JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
               if (!env) return;
               jclass c = env->FindClass("info/exult/TtsBridge");
@@ -119,8 +121,12 @@ jobs:
           }
           #endif
           EOF
-            cat /tmp/jni_tts.h "$TTS_CC" > /tmp/tts_merged.cc
-            mv /tmp/tts_merged.cc "$TTS_CC"
+            cat /tmp/jni_tts_head.cc exult/tts.cc > /tmp/tts_new.cc
+            mv /tmp/tts_new.cc exult/tts.cc
+
+            # Ensure tts_available() returns true on Android and speak/stop call JNI
+            sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
+            sed -i 's/void tts_stop() {/void tts_stop() {\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
           fi
 
       - name: Configure and Build Android APK
