@@ -89,7 +89,6 @@ jobs:
             sed -i 's/super.onDestroy();/TtsBridge.shutdown(); super.onDestroy();/' "$ACT"
           fi
 
-          # Pin NDK 26.3.11579264 in build.gradle.kts or build.gradle
           GRADLE_FILE=$(find exult/android/app -maxdepth 1 -name "build.gradle*" | head -n 1)
           if [ -n "$GRADLE_FILE" ]; then
             if grep -q "ndkVersion" "$GRADLE_FILE"; then
@@ -99,7 +98,6 @@ jobs:
             fi
           fi
 
-          # Wire pure JNI into tts.cc (no SDL.h header required)
           if [ -f "exult/tts.cc" ]; then
             cat << 'EOF' > /tmp/jni_tts_head.cc
           #ifdef __ANDROID__
@@ -177,8 +175,8 @@ jobs:
           make -C files -j$(nproc)
           make -C data -j$(nproc)
           if ! make -C android -j$(nproc); then
-            echo "=== EXULT C++ COMPILER ERROR ==="
-            find android -name "*output.txt" -o -name "CMakeOutput.log" | xargs tail -n 80 2>/dev/null || true
+            echo "=== EXULT BUILD LOG ==="
+            find android -path "*exult-stamp*" -name "*.log" -exec tail -n 80 {} +
             exit 1
           fi
 
