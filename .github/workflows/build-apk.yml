@@ -1,0 +1,138 @@
+name: Build Exult TTS Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Clone Exult & Exult-TTS
+        run: |
+          git clone https://github.com
+          cd exult
+          git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
+          git clone https://github.com ../exult-tts
+          git apply ../exult-tts/exult_tts.patch
+
+      - name: Inject Android TextToSpeech Bridge & Patch C++
+        run: |
+          python3 - << 'EOF'
+          import os, glob
+
+          # 1. Create TtsBridge.java
+          java_dir = "exult/android/app/src/main/java/info/exult"
+          os.makedirs(java_dir, exist_ok=True)
+          with open(f"{java_dir}/TtsBridge.java", "w") as f:
+              f.write('''package info.exult;
+
+          import android.content.Context;
+          import android.speech.tts.TextToSpeech;
+          import java.util.Locale;
+
+          public class TtsBridge {
+              private static TextToSpeech tts;
+              private static boolean ready = false;
+
+              public static void init(Context context) {
+                  tts = new TextToSpeech(context.getApplicationContext(), status -> {
+                      if (status == TextToSpeech.SUCCESS) {
+                          tts.setLanguage(Locale.UK);
+                          ready = true;
+                      }
+                  });
+              }
+
+              public static void speak(String text) {
+                  if (ready && tts != null && text != null && !text.isEmpty()) {
+                      tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "exult_tts");
+                  }
+              }
+
+              public static void stop() {
+                  if (tts != null) tts.stop();
+              }
+
+              public static void shutdown() {
+                  if (tts != null) {
+                      tts.shutdown();
+                      tts = null;
+                      ready = false;
+                  }
+              }
+          }
+          ''')
+
+          # 2. Hook TtsBridge into ExultActivity.java
+          act_path = f"{java_dir}/ExultActivity.java"
+          if os.path.exists(act_path):
+              with open(act_path, "r") as f:
+                  act = f.read()
+              act = act.replace("super.onCreate(savedInstanceState);",
+                                "super.onCreate(savedInstanceState);\n        TtsBridge.init(this);")
+              act = act.replace("super.onDestroy();",
+                                "TtsBridge.shutdown();\n        super.onDestroy();")
+              with open(act_path, "w") as f:
+                  f.write(act)
+
+          # 3. Adapt C++ TTS implementation for Android JNI
+          for root, _, files in os.walk("exult"):
+              for file in files:
+                  if "tts" in file.lower() and file.endswith((".cc", ".cpp")):
+                      p = os.path.join(root, file)
+                      with open(p, "r") as f:
+                          code = f.read()
+                      jni_block = '''
+          #ifdef __ANDROID__
+          #include <jni.h>
+          #include <SDL.h>
+          static void android_speak(const std::string& t) {
+              JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
+              if (!env) return;
+              jclass c = env->FindClass("info/exult/TtsBridge");
+              if (!c) return;
+              jmethodID m = env->GetStaticMethodID(c, "speak", "(Ljava/lang/String;)V");
+              if (m) {
+                  jstring s = env->NewStringUTF(t.c_str());
+                  env->CallStaticVoidMethod(c, m, s);
+                  env->DeleteLocalRef(s);
+              }
+              env->DeleteLocalRef(c);
+          }
+          static void android_stop() {
+              JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
+              if (!env) return;
+              jclass c = env->FindClass("info/exult/TtsBridge");
+              if (!c) return;
+              jmethodID m = env->GetStaticMethodID(c, "stop", "()V");
+              if (m) env->CallStaticVoidMethod(c, m);
+              env->DeleteLocalRef(c);
+          }
+          #endif
+          '''
+                      with open(p, "w") as f:
+                          f.write(jni_block + "\n" + code)
+          EOF
+
+      - name: Build Android Dependencies & APK
+        working-directory: exult/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: exult-tts-debug-apk
+          path: exult/android/app/build/outputs/apk/debug/*.apk
