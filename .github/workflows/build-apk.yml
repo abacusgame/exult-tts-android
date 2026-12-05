@@ -176,7 +176,11 @@ jobs:
             --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
-          make -C android -j$(nproc)
+          if ! make -C android -j$(nproc); then
+            echo "=== EXULT C++ COMPILER ERROR ==="
+            find android -name "*output.txt" -o -name "CMakeOutput.log" | xargs tail -n 80 2>/dev/null || true
+            exit 1
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
