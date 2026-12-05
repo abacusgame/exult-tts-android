@@ -68,13 +68,22 @@ jobs:
 
               public static synchronized void speak(String text) {
                   if (text == null || text.isEmpty()) return;
+                  Log.d("ExultTTS", "speak() called: " + text);
                   if (tts == null) {
                       Context ctx = getAppContext();
-                      if (ctx == null) return;
+                      if (ctx == null) {
+                          Log.e("ExultTTS", "App context is null");
+                          return;
+                      }
                       pendingText = text;
                       tts = new TextToSpeech(ctx, status -> {
+                          Log.d("ExultTTS", "TTS init status: " + status);
                           if (status == TextToSpeech.SUCCESS) {
-                              tts.setLanguage(Locale.UK);
+                              int res = tts.setLanguage(Locale.US);
+                              if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                  Log.w("ExultTTS", "Locale.US missing, falling back to default locale");
+                                  tts.setLanguage(Locale.getDefault());
+                              }
                               ready = true;
                               if (pendingText != null) {
                                   tts.speak(pendingText, TextToSpeech.QUEUE_FLUSH, null, "exult_tts");
@@ -133,6 +142,7 @@ jobs:
                       g_stop_mid = env->GetStaticMethodID(g_tts_cls, "stop", "()V");
                       env->DeleteLocalRef(local);
                   } else {
+                      __android_log_print(ANDROID_LOG_ERROR, "ExultTTS", "FindClass TtsBridge failed");
                       env->ExceptionClear();
                   }
               }
@@ -144,6 +154,8 @@ jobs:
                   jstring s = env->NewStringUTF(t.c_str());
                   env->CallStaticVoidMethod(g_tts_cls, g_speak_mid, s);
                   env->DeleteLocalRef(s);
+              } else {
+                  __android_log_print(ANDROID_LOG_ERROR, "ExultTTS", "JNI env/method missing");
               }
           }
           static void android_tts_stop() {
