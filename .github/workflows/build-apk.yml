@@ -125,7 +125,6 @@ jobs:
           #ifdef __ANDROID__
           #include <jni.h>
           #include <string>
-          #include <android/log.h>
           extern "C" {
               void* SDL_GetAndroidJNIEnv(void);
           }
@@ -142,7 +141,6 @@ jobs:
                       g_stop_mid = env->GetStaticMethodID(g_tts_cls, "stop", "()V");
                       env->DeleteLocalRef(local);
                   } else {
-                      __android_log_print(ANDROID_LOG_ERROR, "ExultTTS", "FindClass TtsBridge failed");
                       env->ExceptionClear();
                   }
               }
@@ -154,8 +152,6 @@ jobs:
                   jstring s = env->NewStringUTF(t.c_str());
                   env->CallStaticVoidMethod(g_tts_cls, g_speak_mid, s);
                   env->DeleteLocalRef(s);
-              } else {
-                  __android_log_print(ANDROID_LOG_ERROR, "ExultTTS", "JNI env/method missing");
               }
           }
           static void android_tts_stop() {
@@ -170,8 +166,8 @@ jobs:
             mv /tmp/tts_new.cc exult/tts.cc
 
             sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
-            sed -i 's/void tts_stop() {/void tts_stop() {\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
-            sed -i 's/if (posix_spawn(/#ifdef __ANDROID__\n    if (argv \&\& argv[0] \&\& argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    if (posix_spawn(/' exult/tts.cc
+            sed -i 's/tts_stop([^)]*)[[:space:]]*{/&\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
+            sed -i 's/if (posix_spawn(/#ifdef __ANDROID__\n    if (argv[0] \&\& argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    if (posix_spawn(/' exult/tts.cc
           fi
 
       - name: Configure and Build Android APK
