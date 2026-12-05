@@ -38,7 +38,7 @@ jobs:
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git apply ../exult-tts/exult_tts.patch
 
-      - name: Inject Android TextToSpeech Bridge and Wire CMake
+      - name: Inject Android TextToSpeech Bridge
         run: |
           mkdir -p exult/android/app/src/main/java/info/exult
           cat << 'EOF' > exult/android/app/src/main/java/info/exult/TtsBridge.java
@@ -51,8 +51,10 @@ jobs:
           public class TtsBridge {
               private static TextToSpeech tts;
               private static boolean ready = false;
+              private static native void nativeInit();
 
               public static void init(Context context) {
+                  nativeInit();
                   tts = new TextToSpeech(context.getApplicationContext(), status -> {
                       if (status == TextToSpeech.SUCCESS) {
                           tts.setLanguage(Locale.UK);
@@ -97,38 +99,55 @@ jobs:
             fi
           fi
 
-          # Add tts.cc to Android CMakeLists.txt
-          CMAKE_FILE="exult/android/app/src/main/cpp/CMakeLists.txt"
-          sed -i 's|\${EXULT_SOURCE_DIR}/exult.cc|\${EXULT_SOURCE_DIR}/exult.cc\n    \${EXULT_SOURCE_DIR}/tts.cc|' "$CMAKE_FILE"
-
-          # Wire Android JNI into tts.cc
+          # Wire pure JNI into tts.cc (no SDL.h header required)
           if [ -f "exult/tts.cc" ]; then
             cat << 'EOF' > /tmp/jni_tts_head.cc
           #ifdef __ANDROID__
           #include <jni.h>
-          #include <SDL.h>
           #include <string>
+          static JavaVM* g_tts_jvm = nullptr;
+          extern "C" JNIEXPORT void JNICALL Java_info_exult_TtsBridge_nativeInit(JNIEnv* env, jclass) {
+              env->GetJavaVM(&g_tts_jvm);
+          }
           static void android_tts_speak(const std::string& t) {
-              JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
-              if (!env) return;
-              jclass c = env->FindClass("info/exult/TtsBridge");
-              if (!c) return;
-              jmethodID m = env->GetStaticMethodID(c, "speak", "(Ljava/lang/String;)V");
-              if (m) {
-                  jstring s = env->NewStringUTF(t.c_str());
-                  env->CallStaticVoidMethod(c, m, s);
-                  env->DeleteLocalRef(s);
+              if (!g_tts_jvm) return;
+              JNIEnv* env = nullptr;
+              bool attached = false;
+              if (g_tts_jvm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+                  if (g_tts_jvm->AttachCurrentThread(&env, nullptr) != 0) return;
+                  attached = true;
               }
-              env->DeleteLocalRef(c);
+              if (env) {
+                  jclass c = env->FindClass("info/exult/TtsBridge");
+                  if (c) {
+                      jmethodID m = env->GetStaticMethodID(c, "speak", "(Ljava/lang/String;)V");
+                      if (m) {
+                          jstring s = env->NewStringUTF(t.c_str());
+                          env->CallStaticVoidMethod(c, m, s);
+                          env->DeleteLocalRef(s);
+                      }
+                      env->DeleteLocalRef(c);
+                  }
+              }
+              if (attached) g_tts_jvm->DetachCurrentThread();
           }
           static void android_tts_stop() {
-              JNIEnv* env = (JNIEnv*)SDL_AndroidGetJNIEnv();
-              if (!env) return;
-              jclass c = env->FindClass("info/exult/TtsBridge");
-              if (!c) return;
-              jmethodID m = env->GetStaticMethodID(c, "stop", "()V");
-              if (m) env->CallStaticVoidMethod(c, m);
-              env->DeleteLocalRef(c);
+              if (!g_tts_jvm) return;
+              JNIEnv* env = nullptr;
+              bool attached = false;
+              if (g_tts_jvm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+                  if (g_tts_jvm->AttachCurrentThread(&env, nullptr) != 0) return;
+                  attached = true;
+              }
+              if (env) {
+                  jclass c = env->FindClass("info/exult/TtsBridge");
+                  if (c) {
+                      jmethodID m = env->GetStaticMethodID(c, "stop", "()V");
+                      if (m) env->CallStaticVoidMethod(c, m);
+                      env->DeleteLocalRef(c);
+                  }
+              }
+              if (attached) g_tts_jvm->DetachCurrentThread();
           }
           #endif
           EOF
@@ -157,11 +176,7 @@ jobs:
             --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
-          if ! make -C android -j$(nproc); then
-            echo "=== GRADLE / CMAKE ERROR DETAILS ==="
-            cat android/app/.cxx/Debug/*/*/configure_command.txt 2>/dev/null || true
-            exit 1
-          fi
+          make -C android -j$(nproc)
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
