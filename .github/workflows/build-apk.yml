@@ -154,7 +154,7 @@ jobs:
 
             sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
             sed -i 's/void tts_stop() {/void tts_stop() {\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
-            sed -i 's/posix_spawn(\([^,]*\), \([^,]*\), \([^,]*\), \([^,]*\), \([^,]*\),/#ifdef __ANDROID__\n    if (\5 \&\& \5[0] \&\& \5[1]) android_tts_speak(\5[1]);\n    return;\n#endif\n    posix_spawn(\1, \2, \3, \4, \5,/' exult/tts.cc
+                        sed -i 's/if (posix_spawn(/#ifdef __ANDROID__\n    if (argv \&\& argv[0] \&\& argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    if (posix_spawn(/' exult/tts.cc
 
             # Quick NDK syntax check before full Gradle build
             /usr/local/lib/android/sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++ \
