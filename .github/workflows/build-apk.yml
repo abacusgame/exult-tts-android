@@ -124,9 +124,9 @@ jobs:
             cat /tmp/jni_tts_head.cc exult/tts.cc > /tmp/tts_new.cc
             mv /tmp/tts_new.cc exult/tts.cc
 
-            # Ensure tts_available() returns true on Android and speak/stop call JNI
             sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
             sed -i 's/void tts_stop() {/void tts_stop() {\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
+            sed -i 's/posix_spawn(/#ifdef __ANDROID__\n    android_tts_speak(line);\n    return;\n#endif\n    posix_spawn(/' exult/tts.cc
           fi
 
       - name: Configure and Build Android APK
@@ -146,7 +146,12 @@ jobs:
             --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
-          make -C android -j$(nproc)
+          if ! make -C android -j$(nproc); then
+            echo "=== CMAKE ERROR DETAILS ==="
+            find android -name "CMakeError.log" -exec cat {} +
+            find android -name "build_command.txt" -exec head -n 50 {} +
+            exit 1
+          fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
