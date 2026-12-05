@@ -19,7 +19,7 @@ jobs:
       - name: Install Linux Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool pkg-config ninja-build
+          sudo apt-get install -y autoconf automake autoconf-archive libtool pkg-config pkgconf ninja-build
 
       - name: Clone Exult and Exult-TTS
         run: |
@@ -117,10 +117,24 @@ jobs:
           fi
 
       - name: Configure and Build Android APK
-        working-directory: exult
         run: |
-          autoreconf -v -i
-          ./configure --enable-android-apk=debug
+          mkdir -p build
+          cd build
+          autoreconf -v -i ../exult
+          ../exult/configure \
+            --disable-exult \
+            --disable-tools \
+            --disable-compiler \
+            --disable-mods \
+            --disable-opengl \
+            --disable-fluidsynth \
+            --disable-alsa \
+            --disable-timidity \
+            --disable-mt32emu \
+            --disable-oggtest \
+            --disable-vorbistest \
+            --enable-data \
+            --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
           make -C android -j$(nproc)
@@ -129,4 +143,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: exult-tts-debug-apk
-          path: exult/android/app/build/outputs/apk/debug/*.apk
+          path: build/android/app/build/outputs/apk/debug/*.apk
