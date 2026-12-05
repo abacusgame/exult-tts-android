@@ -22,9 +22,8 @@ jobs:
 
        - name: Clone Exult & Exult-TTS
         run: |
-          GH_HOST="github.com"
-          git clone "https://${GH_HOST}/exult/exult.git"
-          git clone "https://${GH_HOST}/zirize/exult-tts.git"
+          git clone "https://github.com/exult/exult.git"
+          git clone "https://github.com/zirize/exult-tts"
           cd exult
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git apply ../exult-tts/exult_tts.patch
