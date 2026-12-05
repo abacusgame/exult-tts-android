@@ -158,7 +158,7 @@ jobs:
 
             # Quick NDK syntax check before full Gradle build
             /usr/local/lib/android/sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++ \
-              -std=c++17 -Iexult -c exult/tts.cc -o /tmp/tts_test.o
+              -std=c++17 -Iexult -Iexult/conf -Iexult/headers -Iexult/files -c exult/tts.cc -o /tmp/tts_test.o
           fi
 
       - name: Configure and Build Android APK
