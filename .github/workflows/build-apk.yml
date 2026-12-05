@@ -38,56 +38,69 @@ jobs:
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git apply ../exult-tts/exult_tts.patch
 
-      - name: Inject Android TextToSpeech Bridge
+      - name: Inject Self-Initializing Android TextToSpeech Bridge
         run: |
           mkdir -p exult/android/app/src/main/java/info/exult
           cat << 'EOF' > exult/android/app/src/main/java/info/exult/TtsBridge.java
           package info.exult;
 
+          import android.app.Application;
           import android.content.Context;
           import android.speech.tts.TextToSpeech;
+          import android.util.Log;
           import java.util.Locale;
 
           public class TtsBridge {
               private static TextToSpeech tts;
               private static boolean ready = false;
-              private static native void nativeInit();
+              private static String pendingText = null;
 
-              public static void init(Context context) {
-                  nativeInit();
-                  tts = new TextToSpeech(context.getApplicationContext(), status -> {
-                      if (status == TextToSpeech.SUCCESS) {
-                          tts.setLanguage(Locale.UK);
-                          ready = true;
-                      }
-                  });
+              private static Context getAppContext() {
+                  try {
+                      Class<?> at = Class.forName("android.app.ActivityThread");
+                      Application app = (Application) at.getMethod("currentApplication").invoke(null);
+                      if (app != null) return app.getApplicationContext();
+                  } catch (Exception e) {
+                      Log.e("ExultTTS", "Context lookup failed", e);
+                  }
+                  return null;
               }
 
-              public static void speak(String text) {
-                  if (ready && tts != null && text != null && !text.isEmpty()) {
+              public static synchronized void speak(String text) {
+                  if (text == null || text.isEmpty()) return;
+                  if (tts == null) {
+                      Context ctx = getAppContext();
+                      if (ctx == null) return;
+                      pendingText = text;
+                      tts = new TextToSpeech(ctx, status -> {
+                          if (status == TextToSpeech.SUCCESS) {
+                              tts.setLanguage(Locale.UK);
+                              ready = true;
+                              if (pendingText != null) {
+                                  tts.speak(pendingText, TextToSpeech.QUEUE_FLUSH, null, "exult_tts");
+                                  pendingText = null;
+                              }
+                          } else {
+                              Log.e("ExultTTS", "TextToSpeech init failed: " + status);
+                          }
+                      });
+                      return;
+                  }
+                  if (ready) {
                       tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "exult_tts");
+                  } else {
+                      pendingText = text;
                   }
               }
 
-              public static void stop() {
-                  if (tts != null) tts.stop();
-              }
-
-              public static void shutdown() {
-                  if (tts != null) {
-                      tts.shutdown();
-                      tts = null;
-                      ready = false;
+              public static synchronized void stop() {
+                  pendingText = null;
+                  if (tts != null && ready) {
+                      tts.stop();
                   }
               }
           }
           EOF
-
-          ACT="exult/android/app/src/main/java/info/exult/ExultActivity.java"
-          if [ -f "$ACT" ]; then
-            sed -i 's/super.onCreate(savedInstanceState);/super.onCreate(savedInstanceState); TtsBridge.init(this);/' "$ACT"
-            sed -i 's/super.onDestroy();/TtsBridge.shutdown(); super.onDestroy();/' "$ACT"
-          fi
 
           GRADLE_FILE=$(find exult/android/app -maxdepth 1 -name "build.gradle*" | head -n 1)
           if [ -n "$GRADLE_FILE" ]; then
@@ -103,49 +116,41 @@ jobs:
           #ifdef __ANDROID__
           #include <jni.h>
           #include <string>
-          static JavaVM* g_tts_jvm = nullptr;
-          extern "C" JNIEXPORT void JNICALL Java_info_exult_TtsBridge_nativeInit(JNIEnv* env, jclass) {
-              env->GetJavaVM(&g_tts_jvm);
+          #include <android/log.h>
+          extern "C" {
+              void* SDL_GetAndroidJNIEnv(void);
+          }
+          static jclass g_tts_cls = nullptr;
+          static jmethodID g_speak_mid = nullptr;
+          static jmethodID g_stop_mid = nullptr;
+          static JNIEnv* get_tts_env() {
+              JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
+              if (env && !g_tts_cls) {
+                  jclass local = env->FindClass("info/exult/TtsBridge");
+                  if (local) {
+                      g_tts_cls = (jclass)env->NewGlobalRef(local);
+                      g_speak_mid = env->GetStaticMethodID(g_tts_cls, "speak", "(Ljava/lang/String;)V");
+                      g_stop_mid = env->GetStaticMethodID(g_tts_cls, "stop", "()V");
+                      env->DeleteLocalRef(local);
+                  } else {
+                      env->ExceptionClear();
+                  }
+              }
+              return env;
           }
           static void android_tts_speak(const std::string& t) {
-              if (!g_tts_jvm) return;
-              JNIEnv* env = nullptr;
-              bool attached = false;
-              if (g_tts_jvm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
-                  if (g_tts_jvm->AttachCurrentThread(&env, nullptr) != 0) return;
-                  attached = true;
+              JNIEnv* env = get_tts_env();
+              if (env && g_tts_cls && g_speak_mid) {
+                  jstring s = env->NewStringUTF(t.c_str());
+                  env->CallStaticVoidMethod(g_tts_cls, g_speak_mid, s);
+                  env->DeleteLocalRef(s);
               }
-              if (env) {
-                  jclass c = env->FindClass("info/exult/TtsBridge");
-                  if (c) {
-                      jmethodID m = env->GetStaticMethodID(c, "speak", "(Ljava/lang/String;)V");
-                      if (m) {
-                          jstring s = env->NewStringUTF(t.c_str());
-                          env->CallStaticVoidMethod(c, m, s);
-                          env->DeleteLocalRef(s);
-                      }
-                      env->DeleteLocalRef(c);
-                  }
-              }
-              if (attached) g_tts_jvm->DetachCurrentThread();
           }
           static void android_tts_stop() {
-              if (!g_tts_jvm) return;
-              JNIEnv* env = nullptr;
-              bool attached = false;
-              if (g_tts_jvm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
-                  if (g_tts_jvm->AttachCurrentThread(&env, nullptr) != 0) return;
-                  attached = true;
+              JNIEnv* env = get_tts_env();
+              if (env && g_tts_cls && g_stop_mid) {
+                  env->CallStaticVoidMethod(g_tts_cls, g_stop_mid);
               }
-              if (env) {
-                  jclass c = env->FindClass("info/exult/TtsBridge");
-                  if (c) {
-                      jmethodID m = env->GetStaticMethodID(c, "stop", "()V");
-                      if (m) env->CallStaticVoidMethod(c, m);
-                      env->DeleteLocalRef(c);
-                  }
-              }
-              if (attached) g_tts_jvm->DetachCurrentThread();
           }
           #endif
           EOF
@@ -154,11 +159,7 @@ jobs:
 
             sed -i 's/bool tts_available() {/bool tts_available() {\n#ifdef __ANDROID__\n    return true;\n#endif/' exult/tts.cc
             sed -i 's/void tts_stop() {/void tts_stop() {\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif/' exult/tts.cc
-                        sed -i 's/if (posix_spawn(/#ifdef __ANDROID__\n    if (argv \&\& argv[0] \&\& argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    if (posix_spawn(/' exult/tts.cc
-
-            # Quick NDK syntax check before full Gradle build
-            /usr/local/lib/android/sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++ \
-              -std=c++17 -Iexult -Iexult/conf -Iexult/headers -Iexult/files -c exult/tts.cc -o /tmp/tts_test.o
+            sed -i 's/if (posix_spawn(/#ifdef __ANDROID__\n    if (argv \&\& argv[0] \&\& argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    if (posix_spawn(/' exult/tts.cc
           fi
 
       - name: Configure and Build Android APK
@@ -178,11 +179,7 @@ jobs:
             --enable-android-apk=debug
           make -C files -j$(nproc)
           make -C data -j$(nproc)
-          make -C android -j$(nproc) 2>&1 | tee /tmp/android_build.log || {
-            echo "=== COMPILER ERRORS ==="
-            grep -C 5 "error:" /tmp/android_build.log | tail -n 80
-            exit 1
-          }
+          make -C android -j$(nproc)
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
