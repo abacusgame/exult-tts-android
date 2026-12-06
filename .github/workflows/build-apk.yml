@@ -73,7 +73,6 @@ jobs:
                   String n = name.toLowerCase(Locale.ROOT);
                   if (n.contains("female")) return false;
                   if (n.contains("#male") || n.contains("_male") || n.contains("-male")) return true;
-                  // Common Google TTS English male voice IDs (UK & US)
                   return n.contains("-rjs") || n.contains("-gbb") || n.contains("-gbd")
                       || n.contains("-tpd") || n.contains("-iom") || n.contains("-iol")
                       || n.contains("-tpc");
@@ -240,3 +239,5 @@ jobs:
               src
           )
 
+          with open("exult/tts.cc", "w") as f:
+              f.write(jni_header + "\n" + src)
