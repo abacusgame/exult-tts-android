@@ -174,46 +174,7 @@ jobs:
           with open("exult/tts.cc", "r") as f:
               src = f.read()
 
-          jni_header = '''#ifdef __ANDROID__
-          #include <jni.h>
-          #include <string>
-          extern "C" {
-              void* SDL_GetAndroidJNIEnv(void);
-          }
-          static jclass g_tts_cls = nullptr;
-          static jmethodID g_speak_mid = nullptr;
-          static jmethodID g_stop_mid = nullptr;
-          static JNIEnv* get_tts_env() {
-              JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();
-              if (env && !g_tts_cls) {
-                  jclass local = env->FindClass("info/exult/TtsBridge");
-                  if (local) {
-                      g_tts_cls = (jclass)env->NewGlobalRef(local);
-                      g_speak_mid = env->GetStaticMethodID(g_tts_cls, "speak", "(Ljava/lang/String;)V");
-                      g_stop_mid = env->GetStaticMethodID(g_tts_cls, "stop", "()V");
-                      env->DeleteLocalRef(local);
-                  } else {
-                      env->ExceptionClear();
-                  }
-              }
-              return env;
-          }
-          static void android_tts_speak(const std::string& t) {
-              JNIEnv* env = get_tts_env();
-              if (env && g_tts_cls && g_speak_mid) {
-                  jstring s = env->NewStringUTF(t.c_str());
-                  env->CallStaticVoidMethod(g_tts_cls, g_speak_mid, s);
-                  env->DeleteLocalRef(s);
-              }
-          }
-          static void android_tts_stop() {
-              JNIEnv* env = get_tts_env();
-              if (env && g_tts_cls && g_stop_mid) {
-                  env->CallStaticVoidMethod(g_tts_cls, g_stop_mid);
-              }
-          }
-          #endif
-          '''
+          jni_header = "#ifdef __ANDROID__\n#include <jni.h>\n#include <string>\nextern \"C\" { void* SDL_GetAndroidJNIEnv(void); }\nstatic jclass g_tts_cls = nullptr;\nstatic jmethodID g_speak_mid = nullptr;\nstatic jmethodID g_stop_mid = nullptr;\nstatic JNIEnv* get_tts_env() {\n    JNIEnv* env = (JNIEnv*)SDL_GetAndroidJNIEnv();\n    if (env && !g_tts_cls) {\n        jclass local = env->FindClass(\"info/exult/TtsBridge\");\n        if (local) {\n            g_tts_cls = (jclass)env->NewGlobalRef(local);\n            g_speak_mid = env->GetStaticMethodID(g_tts_cls, \"speak\", \"(Ljava/lang/String;)V\");\n            g_stop_mid = env->GetStaticMethodID(g_tts_cls, \"stop\", \"()V\");\n            env->DeleteLocalRef(local);\n        } else {\n            env->ExceptionClear();\n        }\n    }\n    return env;\n}\nstatic void android_tts_speak(const std::string& t) {\n    JNIEnv* env = get_tts_env();\n    if (env && g_tts_cls && g_speak_mid) {\n        jstring s = env->NewStringUTF(t.c_str());\n        env->CallStaticVoidMethod(g_tts_cls, g_speak_mid, s);\n        env->DeleteLocalRef(s);\n    }\n}\nstatic void android_tts_stop() {\n    JNIEnv* env = get_tts_env();\n    if (env && g_tts_cls && g_stop_mid) {\n        env->CallStaticVoidMethod(g_tts_cls, g_stop_mid);\n    }\n}\n#endif\n"
 
           src = re.sub(
               r'access\s*\([^)]*X_OK\s*\)\s*==\s*0',
@@ -241,3 +202,15 @@ jobs:
 
           with open("exult/tts.cc", "w") as f:
               f.write(jni_header + "\n" + src)
+          PYEOF
+
+      - name: Configure and Build Signed Release APK
+        run: |
+          mkdir -p build output
+          cd build
+          autoreconf -v -i ../exult
+          ../exult/configure \
+            --disable-exult \
+            --disable-tools \
+            --disable-compiler \
+            --disable-mods \
