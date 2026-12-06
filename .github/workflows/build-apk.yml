@@ -194,3 +194,4 @@ jobs:
           make -C files -j$(nproc)
           make -C data -j$(nproc)
           make -C android -j$(nproc)
+          RAW_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
