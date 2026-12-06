@@ -195,7 +195,7 @@ jobs:
           make -C data -j$(nproc)
           make -C android -j$(nproc)
           EXT="apk"
-          RAW_APK=$(find android/app/build/outputs/apk/release -type f | head -n 1)
+          RAW_APK=$(find android/app/build/outputs/apk/release -type f -not -name "*.json" | head -n 1)
           BUILD_TOOLS="/usr/local/lib/android/sdk/build-tools/34.0.0"
           keytool -genkeypair -v -keystore /tmp/exult-release.jks -alias exult -keyalg RSA -keysize 2048 -validity 10000 -storepass exulttts -keypass exulttts -dname "CN=ExultTTS, OU=Exult, O=Exult, L=Britannia, S=Britannia, C=GB"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" /tmp/aligned.out
