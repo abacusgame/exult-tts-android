@@ -1,4 +1,4 @@
-name: Build Exult TTS Android APK
+name: Build Exult TTS Android Release APK
 
 on:
   workflow_dispatch:
@@ -26,6 +26,7 @@ jobs:
           SDK_BIN=$(find /usr/local/lib/android/sdk/cmdline-tools -name sdkmanager | head -n 1 | xargs dirname)
           echo "$SDK_BIN" >> $GITHUB_PATH
           echo "/usr/local/lib/android/sdk/platform-tools" >> $GITHUB_PATH
+          echo "/usr/local/lib/android/sdk/build-tools/34.0.0" >> $GITHUB_PATH
           yes | "$SDK_BIN/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
           echo "ANDROID_NDK_HOME=/usr/local/lib/android/sdk/ndk/26.3.11579264" >> $GITHUB_ENV
 
@@ -38,7 +39,7 @@ jobs:
           git checkout 97984e9e0cbb4ccacaab0249da9c51b533818f74
           git apply ../exult-tts/exult_tts.patch
 
-      - name: Inject Self-Initializing Android TextToSpeech Bridge
+      - name: Inject Male-Voice Android TextToSpeech Bridge
         run: |
           mkdir -p exult/android/app/src/main/java/info/exult
           cat << 'EOF' > exult/android/app/src/main/java/info/exult/TtsBridge.java
@@ -47,8 +48,10 @@ jobs:
           import android.app.Application;
           import android.content.Context;
           import android.speech.tts.TextToSpeech;
+          import android.speech.tts.Voice;
           import android.util.Log;
           import java.util.Locale;
+          import java.util.Set;
 
           public class TtsBridge {
               private static TextToSpeech tts;
@@ -66,31 +69,77 @@ jobs:
                   return null;
               }
 
+              private static boolean isMaleVoiceName(String name) {
+                  String n = name.toLowerCase(Locale.ROOT);
+                  if (n.contains("female")) return false;
+                  if (n.contains("#male") || n.contains("_male") || n.contains("-male")) return true;
+                  // Common Google TTS English male voice IDs (UK & US)
+                  return n.contains("-rjs") || n.contains("-gbb") || n.contains("-gbd")
+                      || n.contains("-tpd") || n.contains("-iom") || n.contains("-iol")
+                      || n.contains("-tpc");
+              }
+
+              private static void selectMaleEnglishVoice() {
+                  try {
+                      Set<Voice> voices = tts.getVoices();
+                      Voice bestMaleUk = null;
+                      Voice bestMaleUs = null;
+                      Voice bestMaleAnyEn = null;
+
+                      if (voices != null) {
+                          for (Voice v : voices) {
+                              Locale loc = v.getLocale();
+                              if (loc == null || !"en".equalsIgnoreCase(loc.getLanguage())) continue;
+                              String name = v.getName();
+                              if (!isMaleVoiceName(name)) continue;
+
+                              boolean offline = !v.isNetworkConnectionRequired();
+                              if ("GB".equalsIgnoreCase(loc.getCountry())) {
+                                  if (bestMaleUk == null || offline) bestMaleUk = v;
+                              } else if ("US".equalsIgnoreCase(loc.getCountry())) {
+                                  if (bestMaleUs == null || offline) bestMaleUs = v;
+                              } else {
+                                  if (bestMaleAnyEn == null || offline) bestMaleAnyEn = v;
+                              }
+                          }
+                      }
+
+                      Voice chosen = bestMaleUk != null ? bestMaleUk
+                                   : (bestMaleUs != null ? bestMaleUs : bestMaleAnyEn);
+
+                      if (chosen != null) {
+                          tts.setVoice(chosen);
+                          tts.setPitch(0.95f);
+                          Log.i("ExultTTS", "Selected male voice: " + chosen.getName());
+                      } else {
+                          int res = tts.setLanguage(Locale.UK);
+                          if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                              tts.setLanguage(Locale.US);
+                          }
+                          tts.setPitch(0.78f);
+                          Log.w("ExultTTS", "No dedicated male voice found; lowered pitch fallback");
+                      }
+                  } catch (Exception e) {
+                      Log.e("ExultTTS", "Voice selection error", e);
+                      tts.setLanguage(Locale.US);
+                      tts.setPitch(0.80f);
+                  }
+              }
+
               public static synchronized void speak(String text) {
                   if (text == null || text.isEmpty()) return;
-                  Log.d("ExultTTS", "speak() called: " + text);
                   if (tts == null) {
                       Context ctx = getAppContext();
-                      if (ctx == null) {
-                          Log.e("ExultTTS", "App context is null");
-                          return;
-                      }
+                      if (ctx == null) return;
                       pendingText = text;
                       tts = new TextToSpeech(ctx, status -> {
-                          Log.d("ExultTTS", "TTS init status: " + status);
                           if (status == TextToSpeech.SUCCESS) {
-                              int res = tts.setLanguage(Locale.US);
-                              if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                                  Log.w("ExultTTS", "Locale.US missing, falling back to default locale");
-                                  tts.setLanguage(Locale.getDefault());
-                              }
+                              selectMaleEnglishVoice();
                               ready = true;
                               if (pendingText != null) {
                                   tts.speak(pendingText, TextToSpeech.QUEUE_FLUSH, null, "exult_tts");
                                   pendingText = null;
                               }
-                          } else {
-                              Log.e("ExultTTS", "TextToSpeech init failed: " + status);
                           }
                       });
                       return;
@@ -167,13 +216,11 @@ jobs:
           #endif
           '''
 
-          # Make access(..., X_OK) succeed on Android inside tts_init so voice stays ON
           src = re.sub(
               r'access\s*\([^)]*X_OK\s*\)\s*==\s*0',
               r'(#ifdef __ANDROID__\n1\n#else\n\g<0>\n#endif\n)',
               src
           )
-          # Fallback: if access() wasn't matched as == 0, replace access(..., X_OK) directly
           if '1\n#else' not in src:
               src = re.sub(
                   r'access\s*\(([^;{}]*X_OK)\)',
@@ -181,45 +228,15 @@ jobs:
                   src
               )
 
-          # Hook tts_stop()
           src = re.sub(
               r'(void\s+tts_stop\s*\([^)]*\)\s*\{)',
               r'\1\n#ifdef __ANDROID__\n    android_tts_stop();\n    return;\n#endif',
               src
           )
 
-          # Hook posix_spawn()
           src = re.sub(
               r'(if\s*\(\s*posix_spawn\s*\()',
               r'#ifdef __ANDROID__\n    if (argv[0] && argv[1]) android_tts_speak(argv[1]);\n    return;\n#endif\n    \1',
               src
           )
 
-          with open("exult/tts.cc", "w") as f:
-              f.write(jni_header + "\n" + src)
-          PYEOF
-
-      - name: Configure and Build Android APK
-        run: |
-          mkdir -p build
-          cd build
-          autoreconf -v -i ../exult
-          ../exult/configure \
-            --disable-exult \
-            --disable-tools \
-            --disable-compiler \
-            --disable-mods \
-            --disable-fluidsynth \
-            --disable-alsa \
-            --disable-mt32emu \
-            --enable-data \
-            --enable-android-apk=debug
-          make -C files -j$(nproc)
-          make -C data -j$(nproc)
-          make -C android -j$(nproc)
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: exult-tts-debug-apk
-          path: build/android/app/build/outputs/apk/debug/*.apk
