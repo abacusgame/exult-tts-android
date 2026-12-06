@@ -195,14 +195,13 @@ jobs:
           make -C data -j$(nproc)
           make -C android -j$(nproc)
           EXT="apk"
-          (cd android && ./gradlew assembleRelease)
-          RAW_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          (cd android && ./gradlew assembleRelease -PEXULT_SOURCE_DIR="$(realpath ../../exult)" -PEXULT_VERSION="1.13.1git")
+          RAW_APK=$(find android/app/build/outputs/apk/release -type f -size +1M | head -n 1)
           echo "Signing: $RAW_APK"
           BUILD_TOOLS="/usr/local/lib/android/sdk/build-tools/34.0.0"
           keytool -genkeypair -v -keystore /tmp/exult-release.jks -alias exult -keyalg RSA -keysize 2048 -validity 10000 -storepass exulttts -keypass exulttts -dname "CN=ExultTTS, OU=Exult, O=Exult, L=Britannia, S=Britannia, C=GB"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" /tmp/aligned.out
           "$BUILD_TOOLS/apksigner" sign --ks /tmp/exult-release.jks --ks-key-alias exult --ks-pass pass:exulttts --key-pass pass:exulttts --out ../output/exult-tts-release.apk /tmp/aligned.out
-
 
 
       - name: Upload Signed Release APK
